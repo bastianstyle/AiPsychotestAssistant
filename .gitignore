@@ -1,0 +1,27 @@
+# Node
+frontend/node_modules/
+frontend/dist/
+desktop/node_modules/
+desktop/dist/
+desktop/resources/backend/
+desktop/resources/.pyinstaller-work/
+desktop/resources/.pyinstaller-dist/
+
+# Python
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+backend/.pytest_cache/
+
+# Local environment, logs, and editor files
+.env
+backend/.env
+.vscode/
+*.log
+.DS_Store
+Thumbs.db
+
+# Catatan/prompt internal (tidak perlu di-push)
+MASTER_PROMPT.md
+
