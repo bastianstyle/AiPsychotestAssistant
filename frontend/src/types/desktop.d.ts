@@ -1,3 +1,5 @@
+import type { ClearCueAPI } from './clearcue'
+
 export interface DesktopSource {
   id: string
   name: string
@@ -18,5 +20,6 @@ export interface DesktopApi {
 declare global {
   interface Window {
     desktopApi?: DesktopApi
+    clearCueAPI?: ClearCueAPI
   }
 }

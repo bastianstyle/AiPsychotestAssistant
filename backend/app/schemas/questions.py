@@ -20,10 +20,10 @@ class QuestionExtractResponse(BaseModel):
 
 class AnalyzeQuestionRequest(BaseModel):
     text: str = Field(default="", max_length=20_000)
-    assessment_context: Literal["practice", "active_assessment"]
+    assessment_context: Literal["direct", "practice", "active_assessment"] = "direct"
     text_reviewed: bool = False
-    provider_consent: bool = False
-    auto_ocr_approved: bool = False
+    provider_consent: bool = True
+    auto_ocr_approved: bool = True
     image_base64: str | None = Field(default=None, max_length=13_981_016)
     image_media_type: Literal["image/png", "image/jpeg", "image/webp"] | None = None
 

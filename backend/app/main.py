@@ -3,6 +3,8 @@ import binascii
 import os
 from pathlib import Path
 
+from typing import Literal
+
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -10,7 +12,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.config import LLMSettings, save_llm_settings
+from app.config import (
+    LLMSettings,
+    get_configured_providers,
+    save_llm_settings,
+)
 
 from app.schemas.questions import (
     AnalyzeQuestionRequest,
@@ -20,9 +26,10 @@ from app.schemas.questions import (
 )
 from app.services.image_validation import ImageInputError, validate_image
 from app.services.llm import (
-    GoogleGeminiLLMProvider,
+    LLMProvider,
     LLMProviderError,
     LLMProviderUnavailableError,
+    create_llm_provider,
 )
 from app.services.ocr import (
     OCRProviderUnavailableError,
@@ -31,7 +38,7 @@ from app.services.ocr import (
 
 app = FastAPI(title="AI Psychotest API", version="0.1.0")
 ocr_provider = RapidOCRProvider()
-llm_provider = GoogleGeminiLLMProvider()
+llm_provider: LLMProvider = create_llm_provider()
 IMAGE_FILENAMES_BY_MEDIA_TYPE = {
     "image/png": "question.png",
     "image/jpeg": "question.jpg",
@@ -51,22 +58,29 @@ app.add_middleware(
 
 
 class SettingsResponse(BaseModel):
+    provider: str
     has_api_key: bool
     model: str
+    configured_providers: dict[str, bool]
 
 
 class UpdateSettingsRequest(BaseModel):
+    provider: Literal["gemini", "groq", "openai", "openrouter", "anthropic"] | None = None
     api_key: str | None = Field(default=None, max_length=512)
     model: str | None = Field(default=None, max_length=128)
 
 
 @app.get("/api/health")
 def health_check() -> dict[str, object]:
+    settings = LLMSettings.from_environment()
+    provider_label = (
+        "google-gemini" if settings.provider == "gemini" else settings.provider
+    )
     return {
         "status": "ok",
         "providers": {
             "ocr": ocr_provider.name if ocr_provider.is_available else "unavailable",
-            "llm": "google-gemini" if llm_provider.is_available else "not_configured",
+            "llm": provider_label if llm_provider.is_available else "not_configured",
         },
     }
 
@@ -75,8 +89,10 @@ def health_check() -> dict[str, object]:
 def get_settings() -> SettingsResponse:
     settings = LLMSettings.from_environment()
     return SettingsResponse(
+        provider=settings.provider,
         has_api_key=bool(settings.api_key),
         model=settings.model,
+        configured_providers=get_configured_providers(),
     )
 
 
@@ -86,11 +102,14 @@ def update_settings(request: UpdateSettingsRequest) -> SettingsResponse:
     settings = save_llm_settings(
         api_key=request.api_key,
         model=request.model,
+        provider=request.provider,
     )
-    llm_provider = GoogleGeminiLLMProvider(settings=settings)
+    llm_provider = create_llm_provider(settings=settings)
     return SettingsResponse(
+        provider=settings.provider,
         has_api_key=bool(settings.api_key),
         model=settings.model,
+        configured_providers=get_configured_providers(),
     )
 
 
@@ -151,26 +170,6 @@ async def extract_question(
 async def analyze_question(
     request: AnalyzeQuestionRequest,
 ) -> PracticeAnalysisResponse:
-    if request.assessment_context == "active_assessment":
-        return PracticeAnalysisResponse(
-            question_type="other",
-            question_summary=(
-                "Soal ini tidak dianalisis karena ditandai sebagai bagian dari "
-                "asesmen yang sedang berlangsung."
-            ),
-            practice_answer=(
-                "Saya tidak dapat menjawab soal dari asesmen yang sedang berlangsung."
-            ),
-            explanation=[
-                "Saya dapat menjelaskan konsep dasarnya secara umum.",
-                "Saya dapat membantu membuat soal latihan terpisah yang bukan "
-                "bagian dari asesmen tersebut.",
-            ],
-            confidence=0.0,
-            uncertainties=["Konten asesmen tidak dievaluasi."],
-            needs_user_review=True,
-        )
-
     if (
         request.text
         and not request.text_reviewed

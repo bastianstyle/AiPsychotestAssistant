@@ -6,7 +6,13 @@ import httpx
 import pytest
 
 from app.config import LLMSettings
-from app.services.llm import GoogleGeminiLLMProvider, LLMProviderError
+from app.services.llm import (
+    AnthropicLLMProvider,
+    GoogleGeminiLLMProvider,
+    LLMProviderError,
+    OpenAICompatibleLLMProvider,
+    create_llm_provider,
+)
 
 
 VALID_ANALYSIS = {
@@ -69,12 +75,11 @@ def test_provider_sends_text_and_validates_json_contract() -> None:
     assert json.loads(user_message) == {"question_text": "12 + 8 = ?"}
     assert payload["generationConfig"]["responseMimeType"] == "application/json"
     assert len(payload["contents"][0]["parts"]) == 1
-    assert "gunakan bahasa indonesia" in (
-        payload["systemInstruction"]["parts"][0]["text"].lower()
-    )
-    assert "jika gambar disertakan" in (
-        payload["systemInstruction"]["parts"][0]["text"].lower()
-    )
+    system_instruction = payload["systemInstruction"]["parts"][0]["text"].lower()
+    assert "gunakan bahasa indonesia" in system_instruction
+    assert "jika gambar disertakan" in system_instruction
+    assert "langsung membaca, menganalisis, dan menjawab soal" in system_instruction
+    assert "jangan menyelesaikannya" not in system_instruction
 
 
 def test_provider_sends_image_as_gemini_inline_data() -> None:
@@ -167,3 +172,92 @@ def test_provider_explains_unavailable_gemini_model() -> None:
 
     with pytest.raises(LLMProviderError, match="gemini-test.*GOOGLE_MODEL"):
         asyncio.run(provider.analyze("12 + 8 = ?"))
+
+
+def test_openai_compatible_provider_sends_image_and_parses_json() -> None:
+    observed: dict[str, object] = {}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        observed["auth"] = request.headers["authorization"]
+        observed["url"] = str(request.url)
+        observed["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(VALID_ANALYSIS),
+                        },
+                    },
+                ],
+            },
+        )
+
+    provider = create_llm_provider(
+        settings=LLMSettings(
+            api_key="groq-test-key",
+            model="meta-llama/llama-4-scout-17b-16e-instruct",
+            provider="groq",
+        ),
+        transport=httpx.MockTransport(handle),
+    )
+    assert isinstance(provider, OpenAICompatibleLLMProvider)
+
+    result = asyncio.run(
+        provider.analyze("What is 12 + 8?", b"png-bytes", "image/png"),
+    )
+
+    assert result.model_dump() == VALID_ANALYSIS
+    assert observed["auth"] == "Bearer groq-test-key"
+    assert observed["url"] == "https://api.groq.com/openai/v1/chat/completions"
+    payload = observed["payload"]
+    assert isinstance(payload, dict)
+    assert payload["model"] == "meta-llama/llama-4-scout-17b-16e-instruct"
+    user_parts = payload["messages"][1]["content"]
+    assert user_parts[1]["type"] == "image_url"
+    assert user_parts[1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_anthropic_provider_sends_image_and_parses_json() -> None:
+    observed: dict[str, object] = {}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        observed["api_key"] = request.headers["x-api-key"]
+        observed["url"] = str(request.url)
+        observed["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(VALID_ANALYSIS),
+                    },
+                ],
+            },
+        )
+
+    provider = create_llm_provider(
+        settings=LLMSettings(
+            api_key="anthropic-test-key",
+            model="claude-3-5-haiku-latest",
+            provider="anthropic",
+        ),
+        transport=httpx.MockTransport(handle),
+    )
+    assert isinstance(provider, AnthropicLLMProvider)
+
+    result = asyncio.run(
+        provider.analyze("What is 12 + 8?", b"png-bytes", "image/png"),
+    )
+
+    assert result.model_dump() == VALID_ANALYSIS
+    assert observed["api_key"] == "anthropic-test-key"
+    assert observed["url"] == "https://api.anthropic.com/v1/messages"
+    payload = observed["payload"]
+    assert isinstance(payload, dict)
+    assert payload["model"] == "claude-3-5-haiku-latest"
+    user_parts = payload["messages"][0]["content"]
+    assert user_parts[1]["type"] == "image"
+    assert user_parts[1]["source"]["media_type"] == "image/png"

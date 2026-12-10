@@ -1,3 +1,18 @@
+import {
+  GripHorizontal,
+  Lock,
+  Minus,
+  Monitor,
+  ScanText,
+  Settings,
+  Shield,
+  ShieldAlert,
+  Sparkles,
+  Square,
+  Unlock,
+  Upload,
+  X,
+} from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getHealth, type HealthResponse } from './api/health'
 import {
@@ -6,13 +21,21 @@ import {
 } from './api/questions'
 import { ScreenPickerModal } from './components/ScreenPickerModal'
 import { SettingsModal } from './components/SettingsModal'
+import { TeleprompterWorkspace } from './components/teleprompter/TeleprompterWorkspace'
+import { useAudioCapture } from './hooks/useAudioCapture'
+import { useAutoScroll } from './hooks/useAutoScroll'
 import { useScreenCapture } from './hooks/useScreenCapture'
 import type {
   PracticeAnalysisResponse,
   QuestionExtractResponse,
 } from './schemas/questions'
+import { useTeleprompterStore } from './store/useTeleprompterStore'
 import type { DesktopSource } from './types/desktop'
 import './App.css'
+
+const MANUAL_NUDGE_PX = 64
+const SPEED_STEP_PX = 8
+const QUESTION_TIMEOUT_SECONDS = 30
 
 type InputMode = 'capture' | 'upload'
 
@@ -47,22 +70,127 @@ function App() {
     null,
   )
   const [detectedText, setDetectedText] = useState('')
-  const [autoAnalyzePractice, setAutoAnalyzePractice] = useState(false)
-  const [hasReviewedText, setHasReviewedText] = useState(false)
+  const [autoAnalyzePractice, setAutoAnalyzePractice] = useState(true)
   const [textEdited, setTextEdited] = useState(false)
   const [analysis, setAnalysis] = useState<PracticeAnalysisResponse | null>(null)
   const [analysisError, setAnalysisError] = useState<string | null>(null)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [isPickerOpen, setIsPickerOpen] = useState(false)
   const [pickerSources, setPickerSources] = useState<DesktopSource[]>([])
   const [isLoadingSources, setIsLoadingSources] = useState(false)
   const [pickerError, setPickerError] = useState<string | null>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+
+  const appMode = useTeleprompterStore((s) => s.appMode)
+  const isLocked = useTeleprompterStore((s) => s.isLocked)
+  const privacyShield = useTeleprompterStore((s) => s.privacyShield)
+  const opacity = useTeleprompterStore((s) => s.opacity)
+  const isPlaying = useTeleprompterStore((s) => s.isPlaying)
+  const scrollSpeed = useTeleprompterStore((s) => s.scrollSpeed)
+  const hydrateTeleprompter = useTeleprompterStore((s) => s.hydrate)
+  const refreshAiStatus = useTeleprompterStore((s) => s.refreshAiStatus)
+  const setAppMode = useTeleprompterStore((s) => s.setAppMode)
+  const toggleLock = useTeleprompterStore((s) => s.toggleLock)
+  const setOpacity = useTeleprompterStore((s) => s.setOpacity)
+  const togglePrivacyShield = useTeleprompterStore((s) => s.togglePrivacyShield)
+  const setPlaying = useTeleprompterStore((s) => s.setPlaying)
+  const togglePlay = useTeleprompterStore((s) => s.togglePlay)
+  const adjustScrollSpeed = useTeleprompterStore((s) => s.adjustScrollSpeed)
+  const applySyncedState = useTeleprompterStore((s) => s.applySyncedState)
+  const handleAiStreamEvent = useTeleprompterStore((s) => s.handleAiStreamEvent)
+
+  const { audioLevel, elapsedSeconds, toggleListen } = useAudioCapture()
+  const { nudge, resetScroll, syncFromElement } = useAutoScroll({
+    containerRef: scrollContainerRef,
+    isPlaying,
+    speedPxPerSec: scrollSpeed,
+    onReachEnd: () => setPlaying(false),
+  })
+
+  useEffect(() => {
+    void hydrateTeleprompter()
+  }, [hydrateTeleprompter])
+
+  useEffect(() => {
+    document.documentElement.classList.toggle(
+      'is-electron',
+      Boolean(window.desktopApi?.isElectron),
+    )
+    return () => {
+      document.documentElement.classList.remove('is-electron')
+    }
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.classList.toggle(
+      'mode-teleprompter',
+      appMode === 'teleprompter',
+    )
+    return () => {
+      document.documentElement.classList.remove('mode-teleprompter')
+    }
+  }, [appMode])
+
+  useEffect(() => {
+    const api = window.clearCueAPI
+    if (!api) return
+
+    const unsubscribeShortcuts = api.onShortcutAction((action) => {
+      switch (action) {
+        case 'toggle-play':
+          togglePlay()
+          break
+        case 'toggle-listen':
+          toggleListen()
+          break
+        case 'nudge-up':
+          nudge(-MANUAL_NUDGE_PX)
+          break
+        case 'nudge-down':
+          nudge(MANUAL_NUDGE_PX)
+          break
+        case 'speed-up':
+          adjustScrollSpeed(SPEED_STEP_PX)
+          break
+        case 'speed-down':
+          adjustScrollSpeed(-SPEED_STEP_PX)
+          break
+        default:
+          break
+      }
+    })
+
+    const unsubscribeSync = api.onStateSync((partial) => {
+      applySyncedState(partial)
+      void refreshAiStatus()
+    })
+
+    const unsubscribeAiStream = api.onAiStream((event) => {
+      handleAiStreamEvent(event)
+    })
+
+    return () => {
+      unsubscribeShortcuts()
+      unsubscribeSync()
+      unsubscribeAiStream()
+    }
+  }, [
+    adjustScrollSpeed,
+    applySyncedState,
+    handleAiStreamEvent,
+    nudge,
+    refreshAiStatus,
+    toggleListen,
+    togglePlay,
+  ])
   const imagePreviewUrlRef = useRef<string | null>(null)
   const extractionRequestIdRef = useRef(0)
   const analysisRequestIdRef = useRef(0)
-  const autoAnalyzePracticeRef = useRef(false)
+  const analysisAbortRef = useRef<AbortController | null>(null)
+  const autoAnalyzePracticeRef = useRef(true)
   const {
     state: captureState,
     videoRef,
@@ -76,14 +204,16 @@ function App() {
   function replaceSelectedImage(file: File | null) {
     extractionRequestIdRef.current += 1
     analysisRequestIdRef.current += 1
+    analysisAbortRef.current?.abort()
+    analysisAbortRef.current = null
     setIsExtracting(false)
     setExtraction(null)
     setDetectedText('')
-    setHasReviewedText(false)
     setTextEdited(false)
     setAnalysis(null)
     setAnalysisError(null)
     setIsAnalyzing(false)
+    setRemainingSeconds(null)
     if (imagePreviewUrlRef.current) {
       URL.revokeObjectURL(imagePreviewUrlRef.current)
       imagePreviewUrlRef.current = null
@@ -188,8 +318,17 @@ function App() {
     void window.desktopApi?.clearDisplaySource()
   }
 
+  useEffect(() => {
+    if (!isAnalyzing) return
+    const timer = window.setInterval(() => {
+      setRemainingSeconds((prev) => (prev !== null && prev > 0 ? prev - 1 : 0))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [isAnalyzing])
+
   useEffect(
     () => () => {
+      analysisAbortRef.current?.abort()
       if (imagePreviewUrlRef.current) {
         URL.revokeObjectURL(imagePreviewUrlRef.current)
       }
@@ -235,7 +374,7 @@ function App() {
     setImageError(null)
     try {
       const blob = await captureFrame()
-      const frame = new File([blob], `practice-frame-${Date.now()}.png`, {
+      const frame = new File([blob], `screen-frame-${Date.now()}.png`, {
         type: 'image/png',
       })
       replaceSelectedImage(frame)
@@ -252,28 +391,30 @@ function App() {
   async function processQuestionImage(
     file: File,
     analyzeAutomatically: boolean,
+    forceAnalyze = false,
   ) {
     const requestId = extractionRequestIdRef.current + 1
     extractionRequestIdRef.current = requestId
     analysisRequestIdRef.current += 1
+    analysisAbortRef.current?.abort()
+    analysisAbortRef.current = null
     setIsExtracting(true)
     setImageError(null)
     setAnalysis(null)
     setAnalysisError(null)
+
+    const shouldSolveImmediately =
+      forceAnalyze || (analyzeAutomatically && autoAnalyzePracticeRef.current)
+    if (shouldSolveImmediately) {
+      void submitAnalysis('', false, true, file)
+    }
+
     try {
       const result = await extractQuestionImage(file)
       if (requestId === extractionRequestIdRef.current) {
         setExtraction(result)
         setDetectedText(result.text)
-        setHasReviewedText(false)
         setTextEdited(false)
-        if (
-          analyzeAutomatically &&
-          autoAnalyzePracticeRef.current &&
-          (!result.text.trim() || !result.needs_user_review)
-        ) {
-          void submitAnalysis(result.text, false, true, file)
-        }
       }
     } catch (error: unknown) {
       if (requestId === extractionRequestIdRef.current) {
@@ -290,38 +431,43 @@ function App() {
     }
   }
 
-  function handleReadQuestion() {
-    if (selectedImage) void processQuestionImage(selectedImage, false)
+  function handleSolveSelectedImage() {
+    if (!selectedImage) return
+    if (extraction) {
+      void submitAnalysis(detectedText, textEdited, true)
+      return
+    }
+    void processQuestionImage(selectedImage, true, true)
   }
 
   function handleDetectedTextChange(text: string) {
     analysisRequestIdRef.current += 1
+    analysisAbortRef.current?.abort()
+    analysisAbortRef.current = null
     setDetectedText(text)
-    setHasReviewedText(false)
     setTextEdited(true)
     setAnalysis(null)
     setAnalysisError(null)
     setIsAnalyzing(false)
+    setRemainingSeconds(null)
   }
 
   function handleAutoAnalyzePracticeChange(enabled: boolean) {
     autoAnalyzePracticeRef.current = enabled
-    analysisRequestIdRef.current += 1
     setAutoAnalyzePractice(enabled)
-    setAnalysis(null)
     setAnalysisError(null)
-    setIsAnalyzing(false)
-    const textIsReady =
-      extraction &&
-      !extraction.needs_user_review &&
-      !textEdited &&
-      detectedText.trim()
-    const imageCanBeAnalyzedWithoutText =
-      extraction && selectedImage && !detectedText.trim()
-    if (enabled && (textIsReady || imageCanBeAnalyzedWithoutText)) {
-      void submitAnalysis(detectedText, false, true)
-    } else if (enabled && selectedImage && !extraction) {
+    if (!enabled) {
+      analysisRequestIdRef.current += 1
+      analysisAbortRef.current?.abort()
+      analysisAbortRef.current = null
+      setIsAnalyzing(false)
+      setRemainingSeconds(null)
+      return
+    }
+    if (selectedImage && !extraction) {
       void processQuestionImage(selectedImage, true)
+    } else if (selectedImage && extraction && !analysis) {
+      void submitAnalysis(detectedText, textEdited, !textEdited)
     }
   }
 
@@ -332,113 +478,222 @@ function App() {
     imageOverride: File | null = selectedImage,
   ) {
     const text = questionText.trim()
-    if ((!text && !imageOverride) || !autoAnalyzePracticeRef.current) return
+    if (!text && !imageOverride) return
+
+    analysisAbortRef.current?.abort()
+    const controller = new AbortController()
+    analysisAbortRef.current = controller
+    const timeoutId = window.setTimeout(() => {
+      controller.abort()
+    }, QUESTION_TIMEOUT_SECONDS * 1000)
 
     const requestId = analysisRequestIdRef.current + 1
     analysisRequestIdRef.current = requestId
     setIsAnalyzing(true)
+    setRemainingSeconds(QUESTION_TIMEOUT_SECONDS)
     setAnalysisError(null)
     try {
       const result = await analyzePracticeQuestion(
         text,
-        'practice',
+        'direct',
         textReviewed,
         true,
         autoOcrApproved,
         imageOverride,
+        controller.signal,
       )
       if (requestId === analysisRequestIdRef.current) setAnalysis(result)
     } catch (error: unknown) {
       if (requestId === analysisRequestIdRef.current) {
-        setAnalysisError(
-          error instanceof Error
-            ? error.message
-            : 'Tidak dapat menganalisis soal latihan ini.',
-        )
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          setAnalysisError(
+            'Batas waktu 30 detik tercapai. Silakan coba lagi atau ganti model Gemini yang lebih cepat di Pengaturan.',
+          )
+        } else {
+          setAnalysisError(
+            error instanceof Error
+              ? error.message
+              : 'Tidak dapat menganalisis soal ini.',
+          )
+        }
       }
     } finally {
-      if (requestId === analysisRequestIdRef.current) setIsAnalyzing(false)
+      window.clearTimeout(timeoutId)
+      if (analysisAbortRef.current === controller) {
+        analysisAbortRef.current = null
+      }
+      if (requestId === analysisRequestIdRef.current) {
+        setIsAnalyzing(false)
+        setRemainingSeconds(null)
+      }
     }
-  }
-
-  function handleAnalyzeQuestion() {
-    if (autoAnalyzePractice && hasReviewedText) {
-      void submitAnalysis(detectedText, true, false)
-    }
-  }
-
-  function handleReviewTextChange(reviewed: boolean) {
-    setHasReviewedText(reviewed)
   }
 
   const isSharing = captureState.status === 'sharing'
   const isRequesting = captureState.status === 'requesting'
-  const needsTextReview =
-    Boolean(extraction) &&
-    (extraction?.needs_user_review === true || textEdited)
-  const canRetryAnalysis =
-    autoAnalyzePractice &&
-    Boolean(selectedImage && extraction) &&
-    (!detectedText.trim() ||
-      Boolean(extraction && !extraction.needs_user_review && !textEdited))
 
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <a className="brand" href="/" aria-label="Beranda AI Psychotest">
-          <span className="brand-mark" aria-hidden="true">
-            A
-          </span>
-          <span>AI Psychotest</span>
-        </a>
-        <div className="topbar-status">
-          <span className="practice-badge">
-            <span className="status-dot" />
-            Mode Latihan
-          </span>
-          <span
-            className={`backend-status ${backendReady ? 'is-ready' : ''}`}
-            role="status"
-          >
-            <span className="status-dot" />
-            {healthError
-              ? 'Backend tidak aktif'
-              : health
-                ? 'Backend terhubung'
-                : 'Menghubungkan…'}
-          </span>
-          {window.desktopApi?.isElectron && (
-            <div className="window-controls" aria-label="Kontrol jendela">
-              <button
-                type="button"
-                className="window-control-button"
-                aria-label="Perkecil jendela"
-                onClick={() => void window.desktopApi?.minimizeWindow?.()}
-              >
-                —
-              </button>
-              <button
-                type="button"
-                className="window-control-button"
-                aria-label="Perbesar atau pulihkan jendela"
-                onClick={() => void window.desktopApi?.toggleMaximizeWindow?.()}
-              >
-                □
-              </button>
-              <button
-                type="button"
-                className="window-control-button is-close"
-                aria-label="Tutup aplikasi"
-                onClick={() => void window.desktopApi?.closeWindow?.()}
-              >
-                ✕
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
+    <>
+      {appMode === 'teleprompter' && (
+        <TeleprompterWorkspace
+          scrollContainerRef={scrollContainerRef}
+          onResetScroll={resetScroll}
+          onToggleListen={toggleListen}
+          onUserScroll={syncFromElement}
+          audioLevel={audioLevel}
+          elapsedSeconds={elapsedSeconds}
+          onGeminiSynced={refreshHealthNow}
+        />
+      )}
 
-      <section className="workspace" aria-label="Ruang latihan">
+      <div className="psychotest-viewport" hidden={appMode !== 'psychotest'}>
+        <main className="app-shell">
+          <header className="topbar">
+            <div className="topbar-left">
+              <span
+                className="drag-handle"
+                title="Geser di sini untuk memindahkan jendela"
+                aria-hidden="true"
+              >
+                <GripHorizontal size={14} />
+              </span>
+              <div
+                className="mode-switcher"
+                role="group"
+                aria-label="Pilih mode aplikasi"
+              >
+                <button
+                  type="button"
+                  className={`mode-switch-btn ${appMode === 'psychotest' ? 'is-active' : ''}`}
+                  onClick={() => setAppMode('psychotest')}
+                  title="Mode Psychotest (Ctrl+Shift+M)"
+                >
+                  <ScanText size={13} />
+                  <span>Psychotest</span>
+                </button>
+                <button
+                  type="button"
+                  className={`mode-switch-btn ${appMode === 'teleprompter' ? 'is-active' : ''}`}
+                  onClick={() => setAppMode('teleprompter')}
+                  title="Mode Teleprompter & Live Q&A (Ctrl+Shift+M)"
+                >
+                  <Sparkles size={13} />
+                  <span>Teleprompter</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="topbar-status">
+              {window.clearCueAPI && (
+                <label
+                  className="opacity-slider-wrap"
+                  title={`Transparansi jendela: ${Math.round(opacity * 100)}%`}
+                >
+                  <input
+                    type="range"
+                    min={0.25}
+                    max={1}
+                    step={0.05}
+                    value={opacity}
+                    onChange={(event) =>
+                      setOpacity(parseFloat(event.currentTarget.value))
+                    }
+                    className="opacity-slider"
+                    aria-label="Transparansi jendela"
+                  />
+                </label>
+              )}
+              {window.clearCueAPI && (
+                <button
+                  type="button"
+                  className={`shield-toggle-btn ${privacyShield ? '' : 'is-exposed'}`}
+                  onClick={togglePrivacyShield}
+                  title="Privacy Shield: Sembunyikan jendela dari tangkap layar"
+                >
+                  {privacyShield ? (
+                    <Shield size={12} />
+                  ) : (
+                    <ShieldAlert size={12} />
+                  )}
+                  <span>{privacyShield ? 'Shielded' : 'Exposed'}</span>
+                </button>
+              )}
+              <span
+                className={`backend-status ${backendReady ? 'is-ready' : ''}`}
+                role="status"
+                title={
+                  healthError
+                    ? 'Backend tidak aktif'
+                    : health
+                      ? 'Backend terhubung'
+                      : 'Menghubungkan ke backend lokal…'
+                }
+              >
+                <span className="status-dot" />
+                <span>
+                  {healthError
+                    ? 'Offline'
+                    : health
+                      ? 'Backend OK'
+                      : 'Menghubungkan…'}
+                </span>
+              </span>
+              <button
+                className="settings-button"
+                type="button"
+                onClick={() => setIsSettingsOpen(true)}
+                title="Pengaturan AI & Privasi"
+              >
+                <Settings size={13} />
+                <span>Pengaturan</span>
+              </button>
+              <button
+                className={`settings-button ${isLocked ? 'is-locked-active' : ''}`}
+                type="button"
+                onClick={toggleLock}
+                title={
+                  isLocked
+                    ? 'Jendela terkunci di atas layar — klik untuk Unlock (Ctrl + Shift + L)'
+                    : 'Kunci jendela di atas layar agar tetap terlihat saat klik website (Ctrl + Shift + L)'
+                }
+              >
+                {isLocked ? <Unlock size={13} /> : <Lock size={13} />}
+                <span>{isLocked ? 'Unlock' : 'Lock'}</span>
+              </button>
+              {window.desktopApi?.isElectron && (
+                <div className="window-controls" aria-label="Kontrol jendela">
+                  <button
+                    type="button"
+                    className="window-control-button"
+                    aria-label="Perkecil jendela"
+                    onClick={() => void window.desktopApi?.minimizeWindow?.()}
+                  >
+                    <Minus size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="window-control-button"
+                    aria-label="Perbesar atau pulihkan jendela"
+                    onClick={() =>
+                      void window.desktopApi?.toggleMaximizeWindow?.()
+                    }
+                  >
+                    <Square size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="window-control-button is-close"
+                    aria-label="Tutup aplikasi"
+                    onClick={() => void window.desktopApi?.closeWindow?.()}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
+          </header>
+
+      <section className="workspace" aria-label="Ruang analisis soal">
         <div className="toolbar-row">
           <nav className="input-tabs" aria-label="Masukan soal">
             <button
@@ -447,7 +702,7 @@ function App() {
               aria-pressed={inputMode === 'capture'}
               onClick={() => changeInputMode('capture')}
             >
-              <span aria-hidden="true">▣</span>
+              <Monitor size={14} aria-hidden="true" />
               Bagikan Layar
             </button>
             <button
@@ -456,21 +711,17 @@ function App() {
               aria-pressed={inputMode === 'upload'}
               onClick={() => changeInputMode('upload')}
             >
-              <span aria-hidden="true">↑</span>
+              <Upload size={14} aria-hidden="true" />
               Unggah Gambar
             </button>
           </nav>
-          <button
-            className="settings-button"
-            type="button"
-            onClick={() => setIsSettingsOpen(true)}
-          >
-            <span aria-hidden="true">⚙</span>
-            Pengaturan
-          </button>
+          <span className="practice-badge">
+            <span className="status-dot" />
+            Mode Jawab Langsung
+          </span>
         </div>
 
-        <section className="auto-practice-card" aria-label="Persetujuan analisis latihan">
+        <section className="auto-practice-card" aria-label="Pengaturan jawab otomatis">
           <label className="auto-practice-option">
             <input
               type="checkbox"
@@ -481,15 +732,15 @@ function App() {
               }
             />
             <span>
-              <strong>Analisis otomatis (Mode Latihan)</strong>
+              <strong>Jawab otomatis dari layar</strong>
               <small>
-                Konfirmasi soal latihan &amp; setuju kirim teks/gambar ke Gemini.
+                Langsung kirim cuplikan layar &amp; teks soal ke AI untuk dijawab.
               </small>
             </span>
           </label>
           {health?.providers.llm === 'not_configured' && (
             <p className="provider-setup-note" role="status">
-              API key belum diatur. Buka Pengaturan untuk memasukkan GOOGLE_API_KEY.
+              API key belum diatur. Buka Pengaturan untuk memilih penyedia AI dan memasukkan API key.
             </p>
           )}
         </section>
@@ -584,10 +835,10 @@ function App() {
                   >
                     {isCapturingFrame
                       ? 'Mengambil cuplikan…'
-                      : isExtracting
-                        ? 'Membaca…'
-                        : isAnalyzing
-                          ? 'Menganalisis…'
+                      : isAnalyzing
+                        ? `Menjawab (${remainingSeconds ?? QUESTION_TIMEOUT_SECONDS} dtk)…`
+                        : isExtracting
+                          ? 'Membaca…'
                           : autoAnalyzePractice
                             ? 'Ambil & Jawab'
                             : 'Ambil Cuplikan'}
@@ -596,10 +847,14 @@ function App() {
                     <button
                       type="button"
                       className="primary-button"
-                      onClick={() => void handleReadQuestion()}
+                      onClick={handleSolveSelectedImage}
                       disabled={isExtracting || isAnalyzing}
                     >
-                      {isExtracting ? 'Membaca…' : 'Baca Soal'}
+                      {isExtracting
+                        ? 'Membaca…'
+                        : isAnalyzing
+                          ? 'Menganalisis…'
+                          : 'Jawab Soal'}
                     </button>
                   )}
                   <button
@@ -633,10 +888,14 @@ function App() {
                   <button
                     type="button"
                     className="primary-button"
-                    onClick={() => void handleReadQuestion()}
-                    disabled={isExtracting}
+                    onClick={handleSolveSelectedImage}
+                    disabled={isExtracting || isAnalyzing}
                   >
-                    {isExtracting ? 'Membaca…' : 'Baca Soal'}
+                    {isExtracting
+                      ? 'Membaca…'
+                      : isAnalyzing
+                        ? 'Menganalisis…'
+                        : 'Jawab Soal'}
                   </button>
                 )}
               </div>
@@ -663,7 +922,11 @@ function App() {
 
         <section className="results-card" aria-label="Hasil soal">
           <div className="results-heading">
-            <h2>{isAnalyzing ? 'Menganalisis…' : 'Hasil'}</h2>
+            <h2>
+              {isAnalyzing
+                ? `Menganalisis (${remainingSeconds ?? QUESTION_TIMEOUT_SECONDS} dtk / 30 dtk)…`
+                : 'Hasil'}
+            </h2>
             {analysis && (
               <span className="coming-soon">
                 {QUESTION_TYPE_LABELS[analysis.question_type] ??
@@ -672,10 +935,7 @@ function App() {
             )}
           </div>
           {extraction && (
-            <details
-              className="question-text-details"
-              open={needsTextReview}
-            >
+            <details className="question-text-details">
               <summary>
                 Teks yang terbaca
                 <span>{Math.round(extraction.confidence * 100)}% keyakinan OCR · ubah</span>
@@ -698,8 +958,8 @@ function App() {
                 {extraction.needs_user_review && (
                   <p className="review-warning" role="status">
                     {detectedText.trim()
-                      ? 'Hasil OCR belum meyakinkan. Koreksi teks sebelum analisis.'
-                      : 'Teks tidak terbaca. Aktifkan analisis otomatis agar Gemini dapat memeriksa gambar.'}
+                      ? 'Keyakinan OCR rendah. Gambar tetap dikirim ke Gemini; Anda dapat mengoreksi teks lalu klik Analisis Ulang bila perlu.'
+                      : 'Teks tidak terbaca lewat OCR. Gambar tetap dikirim langsung ke Gemini untuk dianalisis.'}
                   </p>
                 )}
                 {extraction.uncertainties.map((uncertainty) => (
@@ -707,34 +967,16 @@ function App() {
                     {uncertainty}
                   </p>
                 ))}
-                {needsTextReview && (
-                  <div className="review-controls">
-                    <label className="consent-option">
-                      <input
-                        type="checkbox"
-                        checked={hasReviewedText}
-                        disabled={!detectedText.trim()}
-                        onChange={(event) =>
-                          handleReviewTextChange(event.currentTarget.checked)
-                        }
-                      />
-                      Saya sudah memeriksa atau mengoreksi teks ini.
-                    </label>
-                    <button
-                      type="button"
-                      className="primary-button"
-                      onClick={handleAnalyzeQuestion}
-                      disabled={
-                        !autoAnalyzePractice ||
-                        !hasReviewedText ||
-                        !detectedText.trim() ||
-                        isAnalyzing
-                      }
-                    >
-                      Analisis Teks yang Dikoreksi
-                    </button>
-                  </div>
-                )}
+                <div className="review-controls">
+                  <button
+                    type="button"
+                    className="primary-button"
+                    onClick={() => void submitAnalysis(detectedText, true, true)}
+                    disabled={!detectedText.trim() || isAnalyzing}
+                  >
+                    Analisis Ulang
+                  </button>
+                </div>
               </div>
             </details>
           )}
@@ -743,17 +985,18 @@ function App() {
               <p className="error-message" role="alert">
                 {analysisError}
               </p>
-              {canRetryAnalysis && !isAnalyzing && (
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() =>
-                    void submitAnalysis(detectedText, false, true)
-                  }
-                >
-                  Coba Analisis Lagi
-                </button>
-              )}
+              {(Boolean(selectedImage) || Boolean(detectedText.trim())) &&
+                !isAnalyzing && (
+                  <button
+                    type="button"
+                    className="primary-button"
+                    onClick={() =>
+                      void submitAnalysis(detectedText, textEdited, true)
+                    }
+                  >
+                    Coba Analisis Lagi
+                  </button>
+                )}
             </>
           )}
           <div className="result-grid">
@@ -766,7 +1009,7 @@ function App() {
               </span>
             </div>
             <div className="result-item">
-              <span className="result-label">Jawaban Latihan</span>
+              <span className="result-label">Jawaban</span>
               <span className="result-answer">
                 {analysis?.practice_answer ?? '—'}
               </span>
@@ -815,10 +1058,15 @@ function App() {
       {isSettingsOpen && (
         <SettingsModal
           onClose={() => setIsSettingsOpen(false)}
-          onSaved={refreshHealthNow}
+          onSaved={() => {
+            refreshHealthNow()
+            void refreshAiStatus()
+          }}
         />
       )}
     </main>
+    </div>
+    </>
   )
 }
 

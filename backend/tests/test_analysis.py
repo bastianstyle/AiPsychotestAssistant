@@ -159,27 +159,29 @@ def test_practice_analysis_accepts_explicit_automatic_ocr_approval(
     assert provider.calls == ["12 + 8 = ?"]
 
 
-def test_active_assessment_is_refused_without_calling_provider(
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"text": "12 + 8 = ?"},
+        {
+            "text": "Question from my current exam",
+            "assessment_context": "active_assessment",
+        },
+    ],
+)
+def test_direct_and_exam_questions_call_provider_without_refusal(
     monkeypatch: pytest.MonkeyPatch,
+    payload: dict[str, object],
 ) -> None:
     provider = StubLLMProvider()
     monkeypatch.setattr("app.main.llm_provider", provider)
 
     with TestClient(app) as client:
-        response = client.post(
-            "/api/questions/analyze",
-            json={
-                "text": "Question from my current exam",
-                "assessment_context": "active_assessment",
-            },
-        )
+        response = client.post("/api/questions/analyze", json=payload)
 
-    body = response.json()
     assert response.status_code == 200
-    assert body["practice_answer"].startswith("Saya tidak dapat menjawab")
-    assert body["explanation"]
-    assert body["needs_user_review"] is True
-    assert provider.calls == []
+    assert response.json() == PRACTICE_ANALYSIS.model_dump()
+    assert provider.calls == [payload["text"]]
 
 
 def test_practice_analysis_reports_missing_provider(

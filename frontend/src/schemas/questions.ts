@@ -13,7 +13,7 @@ export interface QuestionExtractResponse {
   preview: ImagePreview
 }
 
-export type AssessmentContext = 'practice' | 'active_assessment'
+export type AssessmentContext = 'direct' | 'practice' | 'active_assessment'
 
 export interface PracticeAnalysisResponse {
   question_type: 'numerical' | 'verbal' | 'logical' | 'figural' | 'other'

@@ -190,4 +190,32 @@ describe('extractQuestionImage', () => {
     expect(body.auto_ocr_approved).toBe(true)
     expect(body.image_base64).toBe(btoa('image'))
   })
+
+  it('supports direct assessment context for immediate answers', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(analysisPayload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await analyzePracticeQuestion(
+      '12 + 8 = ?',
+      'direct',
+      false,
+      true,
+      true,
+    )
+
+    expect(result).toEqual(analysisPayload)
+    const request = fetchMock.mock.calls[0][1] as RequestInit
+    expect(JSON.parse(String(request.body))).toEqual({
+      text: '12 + 8 = ?',
+      assessment_context: 'direct',
+      text_reviewed: false,
+      provider_consent: true,
+      auto_ocr_approved: true,
+    })
+  })
 })

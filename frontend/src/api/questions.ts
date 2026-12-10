@@ -70,11 +70,12 @@ export async function extractQuestionImage(
 
 export async function analyzePracticeQuestion(
   text: string,
-  assessmentContext: AssessmentContext,
+  assessmentContext: AssessmentContext = 'direct',
   textReviewed: boolean,
   providerConsent: boolean,
   autoOcrApproved = false,
   image?: File | null,
+  signal?: AbortSignal,
 ): Promise<PracticeAnalysisResponse> {
   let imageBase64: string | undefined
   let imageMediaType: string | undefined
@@ -104,6 +105,7 @@ export async function analyzePracticeQuestion(
   const response = await fetchLocalApi('/api/questions/analyze', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    signal,
     body: JSON.stringify({
       text,
       assessment_context: assessmentContext,
