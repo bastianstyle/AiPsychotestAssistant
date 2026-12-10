@@ -309,6 +309,4 @@ npm run build
 
 ---
 
-## Kontributor
 
-- **Bastian** — [@bastianstyle](https://github.com/bastianstyle)
