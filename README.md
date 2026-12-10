@@ -182,10 +182,28 @@ AiPsychotestAssistant/
 
 ## Instalasi & Cara Menjalankan
 
-### Opsi 1: Menjalankan Aplikasi Desktop Terpadu (Direkomendasikan)
-Mode Desktop menjalankan seluruh fitur secara lengkap (Psychotest, Teleprompter *floating overlay*, *Privacy Shield*, *Click-Through Lock*, *System Audio Loopback*, dan *Python sidecar* otomatis).
+### Opsi 1: Unduh Installer `.exe` / Portable dari GitHub Releases (Tanpa `git clone`)
+Cara paling mudah untuk pengguna Windows — **tidak perlu menginstal Python, Node.js, maupun Git**:
 
-1. **Siapkan *virtual environment* Python pada folder `backend` (cukup sekali di awal):**
+1. Buka halaman **[GitHub Releases](https://github.com/bastianstyle/AiPsychotestAssistant/releases)**.
+2. Unduh salah satu berkas berikut pada bagian **Assets**:
+   - **`AI Psychotest Assistant Setup 0.1.0.exe`** — Installer standar Windows (membuat *shortcut* Desktop & Start Menu).
+   - **`AI Psychotest Assistant 0.1.0.exe`** — Versi **Portable** (langsung klik dua kali untuk menjalankan tanpa instalasi).
+3. *(Jika muncul peringatan Windows SmartScreen **"Windows protected your PC"**, klik **More info** lalu klik **Run anyway**).*
+4. Setelah aplikasi terbuka, klik tombol **Pengaturan** untuk memilih penyedia AI dan memasukkan API Key Anda.
+
+---
+
+### Opsi 2: Menjalankan dari Kode Sumber — Aplikasi Desktop Terpadu (`git clone`)
+Mode Desktop dari kode sumber untuk pengembangan penuh (Psychotest, Teleprompter *floating overlay*, *Privacy Shield*, *Click-Through Lock*, *System Audio Loopback*, dan *Python sidecar* otomatis).
+
+1. **Clone repositori (atau unduh ZIP dari GitHub):**
+   ```powershell
+   git clone https://github.com/bastianstyle/AiPsychotestAssistant.git
+   cd AiPsychotestAssistant
+   ```
+
+2. **Siapkan *virtual environment* Python pada folder `backend` (cukup sekali di awal):**
    ```powershell
    cd backend
    py -3 -m venv .venv
@@ -196,7 +214,7 @@ Mode Desktop menjalankan seluruh fitur secara lengkap (Psychotest, Teleprompter 
    > Jika PowerShell memblokir eksekusi skrip aktivasi, jalankan terlebih dahulu:
    > `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`
 
-2. **Build antarmuka frontend dan jalankan aplikasi Desktop Electron:**
+3. **Build antarmuka frontend dan jalankan aplikasi Desktop Electron:**
    ```powershell
    cd ..\frontend
    npm install
@@ -210,7 +228,7 @@ Mode Desktop menjalankan seluruh fitur secara lengkap (Psychotest, Teleprompter 
 
 ---
 
-### Opsi 2: Menjalankan melalui Browser (Web Mode)
+### Opsi 3: Menjalankan melalui Browser (Web Mode)
 Cocok untuk pengembangan antarmuka cepat menggunakan *hot-reload* Vite. Buka dua terminal PowerShell:
 
 **Terminal 1 — Backend FastAPI:**
